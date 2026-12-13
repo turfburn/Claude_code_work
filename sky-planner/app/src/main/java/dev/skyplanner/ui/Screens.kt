@@ -4,6 +4,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.text.style.TextOverflow
+import dev.skyplanner.data.Agreement
+import dev.skyplanner.data.DewLevel
+import dev.skyplanner.data.Forecasts
+import dev.skyplanner.data.NightSummary
+import dev.skyplanner.data.Summary
+import dev.skyplanner.data.Verdict
+import dev.skyplanner.data.seeingArcsec
+import dev.skyplanner.data.seeingWord
+import dev.skyplanner.data.transparencyWord
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ColorFilter
@@ -165,18 +177,19 @@ fun App(vm: MainViewModel, locationPermissions: Array<String>) {
 @Composable
 private fun Header(s: UiState, onSettings: () -> Unit, onRefresh: () -> Unit, onRed: () -> Unit, red: Boolean) {
     val loc = s.settings?.location
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Sky Planner", fontWeight = FontWeight.Bold, fontSize = 18.sp)
             if (loc != null) Text(
-                "${loc.label}  %.3f, %.3f".format(Locale.US, loc.lat, loc.lon) +
-                    (s.forecast?.fetchedAt?.let { "  ·  updated ${ago(it)}" } ?: ""),
-                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                loc.label + (s.forecast?.fetchedAt?.let { " · updated ${ago(it)}" } ?: ""),
+                fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
             )
         }
-        TextButton(onClick = onRed) { Text(if (red) "Normal" else "Red") }
-        TextButton(onClick = onRefresh) { Text("Refresh") }
-        TextButton(onClick = onSettings) { Text("Setup") }
+        val pad = PaddingValues(horizontal = 8.dp)
+        TextButton(onClick = onRed, contentPadding = pad) { Text(if (red) "Normal" else "Red", fontSize = 14.sp) }
+        TextButton(onClick = onRefresh, contentPadding = pad) { Text("Refresh", fontSize = 14.sp) }
+        TextButton(onClick = onSettings, contentPadding = pad) { Text("Setup", fontSize = 14.sp) }
     }
 }
 
@@ -208,19 +221,31 @@ private fun CoordFields(lat: String, lon: String, onLat: (String) -> Unit, onLon
 
 // ---------------- Tonight ----------------
 
+private fun verdictColor(v: Verdict): Color = if (redModeGlobal) when (v) {
+    Verdict.GO -> Color(0xFF7F0000); Verdict.MAYBE -> Color(0xFF4A0000); else -> Color(0xFF200000)
+} else when (v) {
+    Verdict.GO -> Color(0xFF2E7D32); Verdict.MAYBE -> Color(0xFFF9A825); Verdict.POOR -> Color(0xFF616161); Verdict.NO_DATA -> Color(0xFF424242)
+}
+
 @Composable
 internal fun TonightTab(s: UiState) {
     val hours = s.forecast?.hours ?: emptyList()
+    val imp = s.settings?.imperial ?: true
     Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        s.nights.forEachIndexed { i, n -> NightCard(if (i == 0) "Tonight" else "Tomorrow night", n, hours, s.zone) }
+        s.nights.forEachIndexed { i, n ->
+            NightCard(if (i == 0) "Tonight" else "Tomorrow night", n, Summary.build(n, hours, s.zone, imp), s.zone)
+        }
         if (hours.isNotEmpty()) {
-            Text("Next 48 h observing score", fontWeight = FontWeight.Bold)
-            ScoreStrip(hours.filter { it.time.isAfter(Instant.now().minus(Duration.ofHours(1))) }.take(48), s.zone)
+            Text("Next 48 hours", fontWeight = FontWeight.Bold)
+            ScoreStrip(hours.filter { it.time.isAfter(s.now.minus(Duration.ofHours(1))) }.take(48), s.zone)
+            Text("Each bar is one hour's observing score: green worth going out, grey not. Details on the Forecast tab.",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
         }
         s.forecast?.let {
             Text(
-                "Sources: Open-Meteo (clouds by layer, dew point, wind) · 7Timer ASTRO (seeing, transparency, 3-hourly)" +
-                    (it.sevenTimerError?.let { e -> "\n$e" } ?: ""),
+                "Sources: Open-Meteo (clouds from GFS, ECMWF, ICON and GEM models; temperature, dew, wind) · " +
+                    "7Timer ASTRO (seeing, transparency)" +
+                    listOfNotNull(it.sevenTimerError, it.modelsError).joinToString("") { e -> "\n$e" },
                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             )
         }
@@ -228,37 +253,26 @@ internal fun TonightTab(s: UiState) {
 }
 
 @Composable
-private fun NightCard(title: String, n: NightEvents, hours: List<HourForecast>, zone: ZoneId) {
-    val dark = hours.filter { n.darkStart != null && n.darkEnd != null && !it.time.isBefore(n.darkStart) && !it.time.isAfter(n.darkEnd) }
-    val best = bestRun(dark)
+private fun NightCard(title: String, n: NightEvents, sum: NightSummary, zone: ZoneId) {
+    val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Column(Modifier.padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text("Sunset ${t(n.sunset, zone)}   Sunrise ${t(n.sunrise, zone)}", fontSize = 13.sp)
-            Text("Dark (${n.darkness}) ${t(n.darkStart, zone)} – ${t(n.darkEnd, zone)}", fontSize = 13.sp)
-            Text("Moon ${(n.moonIllumination * 100).roundToInt()}% ${if (n.moonWaxing) "waxing" else "waning"}  ·  rise ${t(n.moonrise, zone)}  set ${t(n.moonset, zone)}", fontSize = 13.sp)
-            if (dark.isEmpty()) Text("No forecast hours for this night yet.", fontSize = 13.sp)
-            else {
-                val avgCloud = dark.mapNotNull { it.cloudTotal }.average().roundToInt()
-                Text("Forecast in dark hours: avg cloud $avgCloud%, best score ${dark.maxOf { it.score }}", fontSize = 13.sp)
-                if (best != null) Text("Best window ${t(best.first, zone)} – ${t(best.second.plus(Duration.ofHours(1)), zone)} (score ≥ 50)",
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                else Text("No hour scores ≥ 50.", fontSize = 13.sp)
-                if (dark.any { it.dewRisk }) Text("Dew risk: temp within 2.5 °C of dew point for part of the night.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Box(Modifier.background(verdictColor(sum.verdict)).padding(horizontal = 10.dp, vertical = 3.dp)) {
+                    Text(sum.verdict.label.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        color = if (redModeGlobal) Color(0xFFB00000) else Color.White)
+                }
             }
+            Text(sum.headline, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            sum.lines.forEach { Text("• $it", fontSize = 13.sp) }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            Text("Dark (${n.darkness}) ${t(n.darkStart, zone)}–${t(n.darkEnd, zone)}  ·  sunset ${t(n.sunset, zone)}, sunrise ${t(n.sunrise, zone)}",
+                fontSize = 12.sp, color = dim)
+            Text("Moon ${(n.moonIllumination * 100).roundToInt()}% ${if (n.moonWaxing) "waxing" else "waning"}  ·  rises ${t(n.moonrise, zone)}, sets ${t(n.moonset, zone)}",
+                fontSize = 12.sp, color = dim)
         }
     }
-}
-
-/** Longest consecutive run of hours with score >= 50. */
-private fun bestRun(h: List<HourForecast>): Pair<Instant, Instant>? {
-    var best: Pair<Instant, Instant>? = null; var bestLen = 0; var start = -1
-    for (i in 0..h.size) {
-        val ok = i < h.size && h[i].score >= 50
-        if (ok && start < 0) start = i
-        if (!ok && start >= 0) { if (i - start > bestLen) { bestLen = i - start; best = h[start].time to h[i - 1].time }; start = -1 }
-    }
-    return best
 }
 
 @Composable
@@ -275,49 +289,130 @@ private fun ScoreStrip(hours: List<HourForecast>, zone: ZoneId) {
 
 // ---------------- Forecast ----------------
 
+private fun wordColor(word: String): Color = when (word) {
+    "Excellent", "Good" -> if (redModeGlobal) Color(0xFFB00000) else Color(0xFF81C784)
+    "OK" -> if (redModeGlobal) Color(0xFF800000) else Color(0xFFFFD54F)
+    "Poor" -> if (redModeGlobal) Color(0xFF500000) else Color(0xFFFF8A65)
+    else -> Color.Gray
+}
+
+private val COLS = listOf("Time" to 0.9f, "Score" to 0.85f, "Clouds" to 1.9f, "Seeing" to 1.05f, "Air" to 0.85f, "Moon" to 0.8f, "Dew" to 0.8f, "Wind" to 0.75f)
+
 @Composable
 internal fun ForecastTab(s: UiState) {
-    val hours = s.forecast?.hours?.filter { it.time.isAfter(Instant.now().minus(Duration.ofHours(1))) }?.take(48)
+    val hours = s.forecast?.hours?.filter { it.time.isAfter(s.now.minus(Duration.ofHours(1))) }?.take(48)
     if (hours.isNullOrEmpty()) { Text("No forecast yet. Tap Refresh.", Modifier.padding(16.dp)); return }
-    val day = DateTimeFormatter.ofPattern("EEE d", Locale.getDefault())
+    val dayFmt = DateTimeFormatter.ofPattern("EEEE d MMM", Locale.getDefault())
     val imp = s.settings?.imperial ?: true
+    var open by remember { mutableStateOf<Instant?>(null) }
+    var help by rememberSaveable { mutableStateOf(false) }
+    val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
     LazyColumn(Modifier.fillMaxSize()) {
         item {
+            Row(Modifier.fillMaxWidth().clickable { help = !help }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Text(if (help) "Hide guide ▲" else "How to read this ▼", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.weight(1f))
+                Text("Tap an hour for details", fontSize = 11.sp, color = dim)
+            }
+            if (help) Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                listOf(
+                    "Score: 0–100, how worthwhile the hour is. Mostly cloud, then darkness and Moon, then seeing, air and wind. Twilight/daylight hours are near 0 (shaded rows).",
+                    "Clouds: average of 4 weather models. ✓ models agree · ≈ differ · ! disagree (treat as uncertain). Tap for each model and low/mid/high layers. High cloud alone is thin cirrus: OK for bright targets, bad for galaxies.",
+                    "Seeing: how steady the air is (7Timer). Matters for planets, Moon and doubles at high power; much less for deep sky.",
+                    "Air: transparency, how clear/haze-free the air is. Matters most for faint galaxies and nebulae.",
+                    "Moon: % lit when it's above the horizon; – means it's down.",
+                    "Dew: chance of dew on your optics (air temperature close to dew point).",
+                    "Wind: sustained, ${if (imp) "mph" else "km/h"}.",
+                ).forEach { Text(it, fontSize = 12.sp) }
+                Spacer(Modifier.height(6.dp))
+            }
             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                listOf("Time" to 52, "Score" to 40, "Cloud" to 40, "L" to 26, "M" to 26, "H" to 26, "See" to 30, "Trn" to 30, "Moon" to 40, "Temp" to 36, "Dew" to 34, "Wind" to 36)
-                    .forEach { (l, w) -> Text(l, Modifier.width(w.dp), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                COLS.forEach { (l, w) -> Text(l, Modifier.weight(w), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
             }
             HorizontalDivider()
         }
-        items(hours) { h ->
+        var lastDay: java.time.LocalDate? = null
+        hours.forEach { h ->
             val z = h.time.atZone(s.zone)
-            val isDark = h.sunAlt < -12
-            Row(Modifier.padding(horizontal = 8.dp, vertical = 1.dp).background(if (isDark) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text((if (z.hour == 0) day.format(z) + " " else "") + "%02d".format(z.hour), Modifier.width(52.dp), fontSize = 11.sp)
-                Cell("${h.score}", 40, scoreColor(h.score))
-                Cell(pct(h.cloudTotal), 40, cloudColor(h.cloudTotal))
-                Cell(pct(h.cloudLow), 26, cloudColor(h.cloudLow)); Cell(pct(h.cloudMid), 26, cloudColor(h.cloudMid)); Cell(pct(h.cloudHigh), 26, cloudColor(h.cloudHigh))
-                Cell(h.seeing?.toString() ?: "–", 30, idxColor(h.seeing)); Cell(h.transparency?.toString() ?: "–", 30, idxColor(h.transparency))
-                Cell(if (h.moonAlt > 0) "${(h.moonIllum * 100).roundToInt()}%" else "–", 40, Color.Transparent)
-                Cell(h.tempC?.let { "%.0f°".format(if (imp) it * 9 / 5 + 32 else it) } ?: "–", 36, Color.Transparent)
-                Cell(h.dewSpread?.let { "%.0f°".format(if (imp) it * 9 / 5 else it) } ?: "–", 34, if (h.dewRisk) Color(0xFF6A1B9A).let { if (redModeGlobal) Color(0xFF400000) else it } else Color.Transparent)
-                Cell(h.windKmh?.let { (if (imp) it / 1.609 else it).roundToInt().toString() } ?: "–", 36, Color.Transparent)
+            if (z.toLocalDate() != lastDay) {
+                lastDay = z.toLocalDate()
+                item(key = "d" + lastDay) {
+                    Text(dayFmt.format(z), Modifier.padding(start = 8.dp, top = 10.dp, bottom = 2.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            item(key = h.time.toEpochMilli()) {
+                HourRow(h, s.zone, imp, open == h.time) { open = if (open == h.time) null else h.time }
             }
         }
         item {
-            Text("Rows shaded = sun above −12°. See/Trn = 7Timer 1 (best) … 8 (worst). Dew = temp − dew point (dew likely under ~4 °F / 2.5 °C). Wind ${if (imp) "mph" else "km/h"}. Cloud % from Open-Meteo.",
-                Modifier.padding(8.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            Text("Clouds: Open-Meteo (GFS, ECMWF, ICON, GEM). Seeing/air: 7Timer ASTRO, 3-hourly.",
+                Modifier.padding(8.dp), fontSize = 11.sp, color = dim)
         }
     }
 }
 
-private fun idxColor(i: Int?): Color = if (i == null) Color.Transparent else scoreColor(((8 - i) * 100) / 7)
+@Composable
+private fun HourRow(h: HourForecast, zone: ZoneId, imp: Boolean, expanded: Boolean, onClick: () -> Unit) {
+    val z = h.time.atZone(zone)
+    val isDark = h.sunAlt < -12
+    val fg = if (redModeGlobal) Color(0xFFB00000) else Color.White
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)
+        .background(if (isDark) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant)
+        .padding(horizontal = 8.dp, vertical = 3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(DateTimeFormatter.ofPattern("h a", Locale.US).format(z).lowercase(), Modifier.weight(COLS[0].second), fontSize = 12.sp, maxLines = 1)
+            Box(Modifier.weight(COLS[1].second).padding(end = 6.dp).background(scoreColor(h.score)), contentAlignment = Alignment.Center) {
+                Text("${h.score}", fontSize = 12.sp, color = fg)
+            }
+            Row(Modifier.weight(COLS[2].second), verticalAlignment = Alignment.CenterVertically) {
+                CloudBar(h.cloud, Modifier.weight(1f).height(12.dp))
+                Text(" ${h.cloud ?: "–"}%", fontSize = 11.sp, modifier = Modifier.width(36.dp), maxLines = 1)
+                val (sym, col) = when (h.agreement) {
+                    Agreement.AGREE -> "✓" to Color(0xFF81C784); Agreement.MIXED -> "≈" to Color(0xFFFFD54F)
+                    Agreement.DISAGREE -> "!" to Color(0xFFFF8A65); Agreement.UNKNOWN -> "" to Color.Gray
+                }
+                Text(sym, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (redModeGlobal) fg else col, modifier = Modifier.width(12.dp))
+            }
+            val sw = seeingWord(h.seeing); val tw = transparencyWord(h.transparency)
+            Text(sw, Modifier.weight(COLS[3].second), fontSize = 11.sp, color = wordColor(sw), maxLines = 1)
+            Text(tw, Modifier.weight(COLS[4].second), fontSize = 11.sp, color = wordColor(tw), maxLines = 1)
+            Text(if (h.moonAlt > 0) "${(h.moonIllum * 100).roundToInt()}%" else "–", Modifier.weight(COLS[5].second), fontSize = 11.sp)
+            Text(when (h.dewLevel) { DewLevel.LIKELY -> "Likely"; DewLevel.POSSIBLE -> "Maybe"; DewLevel.NONE -> "–"; DewLevel.UNKNOWN -> "?" },
+                Modifier.weight(COLS[6].second), fontSize = 11.sp, maxLines = 1,
+                color = when (h.dewLevel) { DewLevel.LIKELY -> wordColor("Poor"); DewLevel.POSSIBLE -> wordColor("OK"); else -> MaterialTheme.colorScheme.onSurface })
+            Text(h.windKmh?.let { (if (imp) it / 1.609 else it).roundToInt().toString() } ?: "–", Modifier.weight(COLS[7].second), fontSize = 11.sp)
+        }
+        if (expanded) {
+            val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+            Column(Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (h.modelClouds.isNotEmpty()) Text(
+                    "Cloud by model: " + Forecasts.MODELS.mapIndexed { i, m -> "${m.second} ${h.modelClouds.getOrNull(i)?.let { "$it%" } ?: "–"}" }.joinToString(" · ") +
+                        (if (h.agreement != Agreement.UNKNOWN) "  (${h.agreement.label})" else ""), fontSize = 12.sp, color = dim)
+                Text("Cloud layers (default model): low ${pct(h.cloudLow)}% · mid ${pct(h.cloudMid)}% · high ${pct(h.cloudHigh)}%", fontSize = 12.sp, color = dim)
+                Text("Seeing ${seeingArcsec(h.seeing)} (7Timer ${h.seeing ?: "–"}/8) · transparency ${h.transparency ?: "–"}/8 (1 = clearest)", fontSize = 12.sp, color = dim)
+                Text(buildString {
+                    h.tempC?.let { append("Temp ${deg(it, imp)}") }
+                    h.dewPointC?.let { append(" · dew point ${deg(it, imp)}") }
+                    h.humidity?.let { append(" · humidity $it%") }
+                    h.gustKmh?.let { append(" · gusts ${(if (imp) it / 1.609 else it).roundToInt()} ${if (imp) "mph" else "km/h"}") }
+                    h.precipProb?.let { append(" · rain/snow $it%") }
+                }, fontSize = 12.sp, color = dim)
+                Text("Sun ${h.sunAlt.roundToInt()}° · Moon ${h.moonAlt.roundToInt()}°", fontSize = 12.sp, color = dim)
+            }
+        }
+    }
+}
+
+private fun deg(c: Double, imp: Boolean) = if (imp) "${(c * 9 / 5 + 32).roundToInt()} °F" else "${c.roundToInt()} °C"
 
 @Composable
-private fun Cell(text: String, w: Int, bg: Color) {
-    Box(Modifier.width(w.dp).padding(1.dp).background(bg), contentAlignment = Alignment.Center) {
-        Text(text, fontSize = 11.sp, color = if (redModeGlobal) Color(0xFFB00000) else Color.White)
+private fun CloudBar(pctVal: Int?, modifier: Modifier) {
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    Canvas(modifier.background(if (redModeGlobal) Color(0xFF100000) else Color(0xFF0D1B3A))) {
+        val f = ((pctVal ?: 0) / 100f).coerceIn(0f, 1f)
+        drawRect(if (redModeGlobal) Color(0xFF600000) else Color(0xFFB0B8C8), size = size.copy(width = size.width * f))
+        if (pctVal == null) drawRect(track)
     }
 }
 
@@ -329,43 +424,30 @@ internal fun TargetsTab(s: UiState, vm: MainViewModel) {
     val list = remember(s.plans, f, s.settings?.observed) { vm.visible(s) }
     val observed = s.settings?.observed ?: emptyMap()
     var expanded by remember { mutableStateOf<String?>(null) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
     val plan = s.settings?.plan ?: PlanSettings()
+    val defaults = TargetFilters()
+    val active = listOf(
+        f.groups != defaults.groups, f.kinds.isNotEmpty(), f.hideObserved, f.upNow, !f.hideVeryHard,
+        f.octants.isNotEmpty(), f.minPeakAlt > 0f, f.sort != defaults.sort,
+    ).count { it }
     Column {
         Column(Modifier.padding(horizontal = 8.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 s.nights.forEachIndexed { i, _ -> FilterChip(s.nightIndex == i, { vm.selectNight(i) }, { Text(if (i == 0) "Tonight" else "Tomorrow") }) }
                 FilterChip(plan.mode == Mode.EAA, { vm.setPlan(plan.copy(mode = if (plan.mode == Mode.EAA) Mode.VISUAL else Mode.EAA)) },
                     { Text(if (plan.mode == Mode.EAA) "EAA" else "Visual") })
-                listOf("M" to "Messier", "C" to "Caldwell", "P" to "Planets").forEach { (g, l) ->
-                    FilterChip(g in f.groups, { vm.setFilters(f.copy(groups = if (g in f.groups) f.groups - g else f.groups + g)) }, { Text(l) })
-                }
-                FilterChip(f.hideObserved, { vm.setFilters(f.copy(hideObserved = !f.hideObserved)) }, { Text("Hide logged") })
-                FilterChip(f.upNow, { vm.setFilters(f.copy(upNow = !f.upNow)) }, { Text("Up now") })
-                FilterChip(!f.hideVeryHard, { vm.setFilters(f.copy(hideVeryHard = !f.hideVeryHard)) }, { Text("Show very hard") })
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Type:", fontSize = 12.sp)
-                Kind.entries.forEach { k ->
-                    FilterChip(k in f.kinds, { vm.setFilters(f.copy(kinds = if (k in f.kinds) f.kinds - k else f.kinds + k)) }, { Text(k.label, fontSize = 11.sp) })
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(onClick = { showFilters = !showFilters }, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    Text(if (active > 0) "Filters ($active)" else "Filters", fontSize = 13.sp)
                 }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Peak toward:", fontSize = 12.sp)
-                OCTANTS.forEachIndexed { i, o ->
-                    FilterChip(i in f.octants, { vm.setFilters(f.copy(octants = if (i in f.octants) f.octants - i else f.octants + i)) }, { Text(o, fontSize = 11.sp) })
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Peak ≥ ${f.minPeakAlt.roundToInt()}°", fontSize = 12.sp, modifier = Modifier.width(80.dp))
-                Slider(f.minPeakAlt, { vm.setFilters(f.copy(minPeakAlt = it)) }, valueRange = 0f..80f, steps = 15, modifier = Modifier.weight(1f))
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                SortBy.entries.forEach { o -> FilterChip(f.sort == o, { vm.setFilters(f.copy(sort = o)) }, { Text(o.label, fontSize = 11.sp) }) }
-            }
+            if (showFilters) FilterPanel(f, vm, onReset = { vm.setFilters(defaults.copy(query = f.query)) })
             OutlinedTextField(f.query, { vm.setFilters(f.copy(query = it)) }, Modifier.fillMaxWidth(), singleLine = true,
                 placeholder = { Text("Search (M57, galaxy, Lyra…)") })
             val m = observed.keys.count { it.startsWith("M") }; val c = observed.keys.count { it.startsWith("C") }
-            Text("${list.size} targets  ·  logged Messier $m/110, Caldwell $c/109", fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
+            Text("${list.size} targets · ${f.sort.label.lowercase()}  ·  logged Messier $m/110, Caldwell $c/109",
+                fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         HorizontalDivider()
         LazyColumn(Modifier.fillMaxSize()) {
@@ -375,6 +457,48 @@ internal fun TargetsTab(s: UiState, vm: MainViewModel) {
                     onClick = { expanded = if (expanded == p.target.id) null else p.target.id },
                     onLog = { vm.toggleObserved(p.target.id) })
             }
+        }
+    }
+}
+
+
+@Composable
+private fun FilterPanel(f: TargetFilters, vm: MainViewModel, onReset: () -> Unit) {
+    @Composable
+    fun Label(t: String) = Text(t, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+    Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(Modifier.padding(8.dp)) {
+            Label("Sort")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SortBy.entries.forEach { o -> FilterChip(f.sort == o, { vm.setFilters(f.copy(sort = o)) }, { Text(o.label, fontSize = 12.sp) }) }
+            }
+            Label("Catalogs")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("M" to "Messier", "C" to "Caldwell", "P" to "Planets & Moon").forEach { (g, l) ->
+                    FilterChip(g in f.groups, { vm.setFilters(f.copy(groups = if (g in f.groups) f.groups - g else f.groups + g)) }, { Text(l, fontSize = 12.sp) })
+                }
+            }
+            Label("Type (none selected = all)")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Kind.entries.filter { it != Kind.SOLAR }.forEach { k ->
+                    FilterChip(k in f.kinds, { vm.setFilters(f.copy(kinds = if (k in f.kinds) f.kinds - k else f.kinds + k)) }, { Text(k.label, fontSize = 12.sp) })
+                }
+            }
+            Label("Show")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(f.hideObserved, { vm.setFilters(f.copy(hideObserved = !f.hideObserved)) }, { Text("Only not yet logged", fontSize = 12.sp) })
+                FilterChip(f.upNow, { vm.setFilters(f.copy(upNow = !f.upNow)) }, { Text("Up right now", fontSize = 12.sp) })
+                FilterChip(!f.hideVeryHard, { vm.setFilters(f.copy(hideVeryHard = !f.hideVeryHard)) }, { Text("Include very hard", fontSize = 12.sp) })
+            }
+            Label("Highest point is toward (none = any)")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OCTANTS.forEachIndexed { i, o ->
+                    FilterChip(i in f.octants, { vm.setFilters(f.copy(octants = if (i in f.octants) f.octants - i else f.octants + i)) }, { Text(o, fontSize = 12.sp) })
+                }
+            }
+            Label("Gets at least ${f.minPeakAlt.roundToInt()}° high")
+            Slider(f.minPeakAlt, { vm.setFilters(f.copy(minPeakAlt = it)) }, valueRange = 0f..80f, steps = 7)
+            TextButton(onClick = onReset) { Text("Reset filters") }
         }
     }
 }
@@ -407,10 +531,11 @@ private fun TargetRow(
                 }
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(p.target.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
-                    Text(p.target.subtitle + (p.target.mag?.let { "  ·  mag %.1f".format(it) } ?: ""), fontSize = 11.sp, color = dim, maxLines = 1)
+                    Text(p.target.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(p.target.subtitle, fontSize = 11.sp, color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(buildString {
                         append(p.difficulty.label)
+                        p.target.mag?.let { if (p.target.id != "MOON") append(" · mag %.1f".format(it)) }
                         if (p.target.id != "MOON") append(" · Moon ${p.moonSepDeg.roundToInt()}°")
                         if (plan.mode == Mode.EAA && p.framing != Framing.NA) append(" · ${p.framing.label}")
                     }, fontSize = 11.sp, color = when (p.difficulty) { Difficulty.HARD, Difficulty.VERY_HARD -> MaterialTheme.colorScheme.secondary; else -> dim })
@@ -445,7 +570,7 @@ private fun TargetRow(
                 Text(buildString {
                     append("Score box = forecast score at peak time. ")
                     p.contrast?.let { append("Surface-brightness contrast vs sky %.1f mag/arcsec² (higher is easier). ".format(it)) }
-                    p.target.majArcmin?.let { append("Size %.0f′. ".format(it)) }
+                    p.target.majArcmin?.let { append("Size ${sizeText(it)}. ") }
                     if (plan.mode == Mode.EAA) {
                         val (w, h) = plan.fovArcmin
                         append("Camera FOV %.0f′×%.0f′ at %d mm. ".format(w, h, plan.focalMm))
@@ -588,6 +713,12 @@ private fun NumField(label: String, v: String, modifier: Modifier, onChange: (St
 private val HM = DateTimeFormatter.ofPattern("HH:mm")
 private fun t(i: Instant?, zone: ZoneId): String = i?.atZone(zone)?.format(HM) ?: "—"
 private fun pct(v: Int?) = v?.toString() ?: "–"
+/** Arcminutes, keeping a decimal (or arcseconds) for small objects so 0.3′ doesn't print as 0′. */
+internal fun sizeText(arcmin: Double): String = when {
+    arcmin < 1.0 -> "${(arcmin * 60).roundToInt()}″"
+    arcmin < 10.0 -> "%.1f′".format(Locale.US, arcmin)
+    else -> "${arcmin.roundToInt()}′"
+}
 private fun ago(i: Instant): String {
     val m = Duration.between(i, Instant.now()).toMinutes()
     return when { m < 1 -> "just now"; m < 60 -> "${m}m ago"; m < 48 * 60 -> "${m / 60}h ago"; else -> "${m / 1440}d ago" }

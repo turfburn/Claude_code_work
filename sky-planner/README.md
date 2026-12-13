@@ -6,10 +6,13 @@ in which direction. Built for a 150 mm f/5 Newtonian, visual or EAA.
 
 ## What it does
 - **Location**: GPS one-shot (platform LocationManager, rounded to ~100 m) or manual lat/lon.
-- **Tonight / Tomorrow**: sunset, astronomical (or nautical/civil) dark window, moon rise/set/phase,
-  best forecast window (longest run of hours scoring ≥ 50), dew warning.
-- **Forecast (48 h hourly)**: score, total + low/mid/high cloud, 7Timer seeing and transparency,
-  moon, temperature − dew point, wind. Night hours unshaded.
+- **Tonight / Tomorrow**: a Go / Maybe / Poor verdict with a plain-language summary (clear window and
+  how many weather models agree, Moon, seeing, transparency, dew, gusts, low temperature), plus
+  dark window and moon times.
+- **Forecast (48 h hourly)**: score, cloud bar (average of GFS, ECMWF, ICON, GEM) with an agreement
+  mark (✓ agree / ≈ differ / ! disagree), seeing and air (transparency) in words, Moon, dew risk,
+  wind. Tap an hour for per-model cloud, cloud layers, exact seeing/transparency, temperature,
+  dew point, gusts and precipitation. "How to read this" guide built in.
 - **Targets**: Messier 110 + Caldwell 109 + planets + Moon for the chosen night. Each shows when it is
   above your horizon profile, peak altitude/direction/time, Moon separation, difficulty, and the
   forecast score at its peak hour.
@@ -27,7 +30,8 @@ in which direction. Built for a 150 mm f/5 Newtonian, visual or EAA.
 ## Data sources (no API keys)
 | Data | Source | Notes |
 |---|---|---|
-| Cloud cover by layer, temp, dew point, humidity, wind, gusts, precip probability | [Open-Meteo](https://open-meteo.com) `/v1/forecast`, hourly, 3 days, `timezone=auto` | Free for non-commercial use |
+| Cloud cover by layer, temp, dew point, humidity, wind, gusts, precip probability | [Open-Meteo](https://open-meteo.com) `/v1/forecast`, hourly, 3 days, `timezone=auto` | Free for non-commercial use (daily per-IP request limit) |
+| Cloud cover per model (GFS, ECMWF IFS, ICON, GEM) | Open-Meteo `models=gfs_seamless,ecmwf_ifs,icon_seamless,gem_seamless` | Scoring uses the mean across models, so disagreement lowers the score |
 | Seeing, transparency (3-hourly, 72 h) | [7Timer ASTRO](https://www.7timer.info) | Index scales per 7Timer docs: seeing 1 = <0.5″ … 8 = >2.5″; transparency 1 = <0.3 … 8 = >1 mag/airmass. Often slow/down; app tolerates failure |
 | Catalog positions, magnitudes, sizes, surface brightness | [OpenNGC](https://github.com/mattiaverga/OpenNGC) (via the `pyongc` 1.2.2 wheel), CC-BY-SA-4.0 | `tools/extract_catalog.py`. M102 = NGC 5866 by convention. C9, C41, C99 hand-entered (`src: manual`) |
 | Object previews | DSS2 colour cut-outs from [CDS hips2fits](https://alasky.cds.unistra.fr/hips-image-services/hips2fits) | Fetched on demand, cached on device |
@@ -42,7 +46,10 @@ in which direction. Built for a 150 mm f/5 Newtonian, visual or EAA.
 - Fine for planning; not intended for mount pointing.
 
 ## Heuristics (judgment calls, not published models)
-- **Score** 0–100 = clear² × darkness × moon × transparency × seeing × wind. Cloud dominates.
+- **Score** 0–100 = clear² × darkness × moon × transparency × seeing × wind, where clear uses the
+  mean cloud across models. Cloud dominates.
+- **Verdict**: Go = at least 2 consecutive hours scoring ≥ 50 where at least 3 of 4 models show
+  ≤ 30% cloud; Maybe = a good hour exists but models split; Poor = no hour scores ≥ 50.
 - **Difficulty**: object surface brightness vs Bortle-derived sky brightness (moon brightens the sky),
   plus a limiting-magnitude check for the aperture. EAA assumes ~4 mag deeper reach and ~3 mag/arcsec²
   more tolerance to sky glow, and moonlight hurts it less. Tune once you have real nights to compare.

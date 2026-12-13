@@ -12,8 +12,16 @@ android {
         applicationId = "dev.skyplanner"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+    }
+    // Shared debug key (standard Android debug credentials, not a secret) so every build,
+    // from any container, installs over the previous one without uninstalling.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("keystore/debug.keystore")
+            storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
+        }
     }
     buildTypes {
         release { isMinifyEnabled = false }

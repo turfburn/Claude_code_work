@@ -77,16 +77,18 @@ class Prefs(private val context: Context) {
 
     // Raw API responses are cached on disk so the app still works at a dark site with no signal.
     private val cacheDir get() = File(context.filesDir, "forecast").apply { mkdirs() }
-    fun saveForecastCache(lat: Double, lon: Double, fetchedAtMs: Long, om: String, st: String?) {
+    fun saveForecastCache(lat: Double, lon: Double, fetchedAtMs: Long, om: String, st: String?, models: String?) {
         File(cacheDir, "meta.txt").writeText("$lat,$lon,$fetchedAtMs")
         File(cacheDir, "om.json").writeText(om)
         if (st != null) File(cacheDir, "st.json").writeText(st) else File(cacheDir, "st.json").delete()
+        if (models != null) File(cacheDir, "models.json").writeText(models) else File(cacheDir, "models.json").delete()
     }
 
-    data class Cached(val lat: Double, val lon: Double, val fetchedAtMs: Long, val om: String, val st: String?)
+    data class Cached(val lat: Double, val lon: Double, val fetchedAtMs: Long, val om: String, val st: String?, val models: String?)
     fun loadForecastCache(): Cached? = runCatching {
         val m = File(cacheDir, "meta.txt").readText().split(",")
         val st = File(cacheDir, "st.json").takeIf { it.exists() }?.readText()
-        Cached(m[0].toDouble(), m[1].toDouble(), m[2].toLong(), File(cacheDir, "om.json").readText(), st)
+        val models = File(cacheDir, "models.json").takeIf { it.exists() }?.readText()
+        Cached(m[0].toDouble(), m[1].toDouble(), m[2].toLong(), File(cacheDir, "om.json").readText(), st, models)
     }.getOrNull()
 }

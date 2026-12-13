@@ -94,7 +94,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val cached = withContext(Dispatchers.IO) { prefs.loadForecastCache() }
         if (cached != null && cached.lat == loc.lat && cached.lon == loc.lon) {
             runCatching {
-                Forecasts.build(cached.om, cached.st, null, Observer(loc.lat, loc.lon), Instant.ofEpochMilli(cached.fetchedAtMs))
+                Forecasts.build(cached.om, cached.st, null, Observer(loc.lat, loc.lon), Instant.ofEpochMilli(cached.fetchedAtMs), cached.models)
             }.onSuccess { b -> _state.update { it.copy(forecast = b, zone = b.zone) } }
         } else {
             _state.update { it.copy(forecast = null) }
@@ -111,12 +111,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val b = withContext(Dispatchers.IO) {
                     Forecasts.fetch(Observer(loc.lat, loc.lon)).also {
-                        prefs.saveForecastCache(loc.lat, loc.lon, it.fetchedAt.toEpochMilli(), it.openMeteoRaw, it.sevenTimerRaw)
+                        prefs.saveForecastCache(loc.lat, loc.lon, it.fetchedAt.toEpochMilli(), it.openMeteoRaw, it.sevenTimerRaw, it.modelsRaw)
                     }
                 }
-                _state.update { it.copy(forecast = b, zone = b.zone, loading = false, message = b.sevenTimerError) }
+                _state.update { it.copy(forecast = b, zone = b.zone, loading = false, message = listOfNotNull(b.sevenTimerError, b.modelsError).joinToString("\n").ifBlank { null }) }
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, message = "Forecast fetch failed: ${e.message}. Showing cached data if any.") }
+                _state.update { it.copy(loading = false, message = "Forecast update failed: ${e.message}. Showing the last saved forecast" + (_state.value.forecast?.fetchedAt?.let { t -> " from ${java.time.Duration.between(t, Instant.now()).toHours()} h ago." } ?: " (none saved yet).")) }
             }
             recomputeNights()
             replan(force = true)
