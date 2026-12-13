@@ -11,6 +11,16 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.log10
 
+enum class Kind(val label: String) { GALAXY("Galaxies"), NEBULA("Nebulae"), OPEN("Open clusters"), GLOBULAR("Globulars"), STARS("Stars/other"), SOLAR("Planets/Moon") }
+
+fun kindOf(openNgcType: String): Kind = when (openNgcType) {
+    "G", "GPair", "GTrpl", "GGroup" -> Kind.GALAXY
+    "PN", "HII", "EmN", "Neb", "RfN", "SNR", "DrkN", "Cl+N" -> Kind.NEBULA
+    "OCl" -> Kind.OPEN
+    "GCl" -> Kind.GLOBULAR
+    else -> Kind.STARS
+}
+
 /** Anything that can go on tonight's list: catalog object, planet or the Moon. */
 data class Target(
     val id: String, val group: String, val title: String, val subtitle: String,
@@ -18,6 +28,7 @@ data class Target(
     val eqJ2000: Equatorial?,                 // fixed objects
     val movingPos: ((Double) -> Equatorial)?, // planets/Moon: jd -> position of date
     val sortKey: Int,
+    val kind: Kind = Kind.SOLAR,
 )
 
 enum class Difficulty(val label: String) { EASY("Easy"), MODERATE("Moderate"), HARD("Hard"), VERY_HARD("Very hard"), UNKNOWN("?") }
@@ -76,7 +87,7 @@ object Planner {
                 subtitle = listOfNotNull(o.typeLabel, o.constellation, o.designation.takeIf { it.isNotBlank() }).joinToString(" · "),
                 mag = o.mag, surfaceBrightness = o.surfaceBrightness ?: estimateSb(o.mag, o.majArcmin, o.minArcmin),
                 majArcmin = o.majArcmin, eqJ2000 = Equatorial(o.raDeg, o.decDeg), movingPos = null,
-                sortKey = (if (o.cat == "M") 1000 else 2000) + o.num,
+                sortKey = (if (o.cat == "M") 1000 else 2000) + o.num, kind = kindOf(o.type),
             )
         }
         val planets = Planet.entries.mapIndexed { i, p ->

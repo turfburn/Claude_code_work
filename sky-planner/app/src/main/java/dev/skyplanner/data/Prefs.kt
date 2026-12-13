@@ -21,6 +21,8 @@ data class AppSettings(
     /** object id -> ISO date first logged */
     val observed: Map<String, String>,
     val redMode: Boolean,
+    val autoRed: Boolean = true,
+    val imperial: Boolean = true,
 )
 
 private val Context.store by preferencesDataStore("settings")
@@ -32,7 +34,8 @@ class Prefs(private val context: Context) {
         val aperture = intPreferencesKey("aperture"); val focal = intPreferencesKey("focal")
         val sensorW = doublePreferencesKey("sensorW"); val sensorH = doublePreferencesKey("sensorH")
         val horizon = stringPreferencesKey("horizon"); val observed = stringSetPreferencesKey("observed")
-        val red = booleanPreferencesKey("red")
+        val red = booleanPreferencesKey("red"); val autoRed = booleanPreferencesKey("autoRed")
+        val imperial = booleanPreferencesKey("imperial")
     }
 
     val settings: Flow<AppSettings> = context.store.data.map { p -> fromPrefs(p) }
@@ -51,11 +54,15 @@ class Prefs(private val context: Context) {
             ),
             observed = (p[K.observed] ?: emptySet()).mapNotNull { s -> s.split("|").takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap(),
             redMode = p[K.red] ?: false,
+            autoRed = p[K.autoRed] ?: true,
+            imperial = p[K.imperial] ?: true,
         )
     }
 
     suspend fun setLocation(l: SavedLocation) = context.store.edit { it[K.lat] = l.lat; it[K.lon] = l.lon; it[K.label] = l.label }
     suspend fun setRedMode(on: Boolean) = context.store.edit { it[K.red] = on }
+    suspend fun setAutoRed(on: Boolean) = context.store.edit { it[K.autoRed] = on }
+    suspend fun setImperial(on: Boolean) = context.store.edit { it[K.imperial] = on }
 
     suspend fun setPlan(s: PlanSettings) = context.store.edit {
         it[K.bortle] = s.bortle; it[K.mode] = s.mode.name; it[K.aperture] = s.apertureMm; it[K.focal] = s.focalMm

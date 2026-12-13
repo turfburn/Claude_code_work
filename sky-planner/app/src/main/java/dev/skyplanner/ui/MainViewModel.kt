@@ -35,6 +35,7 @@ enum class SortBy(val label: String) { BEST("Best tonight"), SETS_FIRST("Sets fi
 
 data class TargetFilters(
     val groups: Set<String> = setOf("M", "C", "P"),
+    val kinds: Set<dev.skyplanner.data.Kind> = emptySet(),   // empty = all types
     val hideObserved: Boolean = false,
     val octants: Set<Int> = emptySet(),   // empty = any direction; matched at the object's peak time
     val minPeakAlt: Float = 0f,           // extra filter on top of the horizon profile
@@ -55,7 +56,15 @@ data class UiState(
     val plans: List<TargetPlan> = emptyList(),
     val planning: Boolean = false,
     val filters: TargetFilters = TargetFilters(),
-)
+    val now: Instant = Instant.now(),
+    val thumbs: Map<String, android.graphics.Bitmap> = emptyMap(),
+    val prefetch: String? = null,
+) {
+    /** Manual red mode, or automatic between astronomical dusk and dawn. */
+    val red: Boolean get() = settings?.redMode == true || (settings?.autoRed == true && nights.any {
+        it.astroDusk != null && it.astroDawn != null && !now.isBefore(it.astroDusk) && now.isBefore(it.astroDawn)
+    })
+}
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
@@ -67,6 +76,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var lastPlanKey: Any? = null
 
     init {
+        viewModelScope.launch {
+            while (true) { kotlinx.coroutines.delay(60_000); _state.update { it.copy(now = Instant.now()) } }
+        }
         viewModelScope.launch {
             prefs.settings.collect { s ->
                 val prev = _state.value.settings
@@ -159,6 +171,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setPlan(p: PlanSettings) = viewModelScope.launch { prefs.setPlan(p) }
     fun setRedMode(on: Boolean) = viewModelScope.launch { prefs.setRedMode(on) }
+    fun setAutoRed(on: Boolean) = viewModelScope.launch { prefs.setAutoRed(on) }
+    fun setImperial(on: Boolean) = viewModelScope.launch { prefs.setImperial(on) }
+
+    private val thumbJobs = mutableSetOf<String>()
+
+    /** Loads a preview from disk cache or the network; no-op for planets/Moon or if already loading. */
+    fun loadThumb(t: Target) {
+        val eq = t.eqJ2000 ?: return
+        if (t.id in _state.value.thumbs || !thumbJobs.add(t.id)) return
+        viewModelScope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                dev.skyplanner.data.Thumbs.load(getApplication(), t.id, eq.raDeg, eq.decDeg, t.majArcmin)
+            }
+            if (bmp != null) _state.update { it.copy(thumbs = it.thumbs + (t.id to bmp)) } else thumbJobs.remove(t.id)
+        }
+    }
+
+    /** Downloads every preview (~2-3 MB total) so the list has images at a site with no signal. */
+    fun prefetchThumbs() = viewModelScope.launch {
+        val app = getApplication<Application>()
+        val todo = targets.filter { it.eqJ2000 != null && !dev.skyplanner.data.Thumbs.isCached(app, it.id) }
+        var ok = 0
+        todo.forEachIndexed { i, t ->
+            _state.update { it.copy(prefetch = "Downloading previews ${i + 1}/${todo.size}") }
+            val eq = t.eqJ2000!!
+            if (withContext(Dispatchers.IO) { dev.skyplanner.data.Thumbs.load(app, t.id, eq.raDeg, eq.decDeg, t.majArcmin) } != null) ok++
+        }
+        _state.update { it.copy(prefetch = if (todo.isEmpty()) "All previews already saved" else "Saved $ok/${todo.size} previews") }
+    }
     fun toggleObserved(id: String) = viewModelScope.launch {
         prefs.toggleObserved(id, LocalDate.now(_state.value.zone).toString())
     }
@@ -172,6 +213,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val list = s.plans.filter { p ->
             p.minutesUp > 0 &&
                 p.target.group in f.groups &&
+                (f.kinds.isEmpty() || p.target.kind in f.kinds) &&
                 !(f.hideObserved && p.target.id in observed) &&
                 p.maxAlt >= f.minPeakAlt &&
                 !(f.hideVeryHard && p.difficulty == dev.skyplanner.data.Difficulty.VERY_HARD) &&
