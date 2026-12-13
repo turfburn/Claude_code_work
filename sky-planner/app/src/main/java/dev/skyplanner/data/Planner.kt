@@ -105,6 +105,8 @@ object Planner {
         return mag + 2.5 * log10(areaArcsec2)
     }
 
+    fun sqmFor(bortle: Int): Double = BORTLE_SQM[bortle.coerceIn(1, 9)]
+
     fun skySqm(bortle: Int, moonUpIllum: Double): Double {
         val base = BORTLE_SQM[bortle.coerceIn(1, 9)]
         // A bright Moon above the horizon pushes even dark sites toward ~18-19 mag/arcsec^2.

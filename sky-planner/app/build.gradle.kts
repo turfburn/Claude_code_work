@@ -12,8 +12,8 @@ android {
         applicationId = "dev.skyplanner"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
     // Shared debug key (standard Android debug credentials, not a secret) so every build,
     // from any container, installs over the previous one without uninstalling.
@@ -55,4 +55,13 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     testImplementation("junit:junit:4.13.2")
+    // JVM screenshots of the real Compose screens (no emulator in the build container).
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Newer nativeruntime-dist-compat jars were rate-limited on Maven Central from the build container; 1.0.17 works.
+configurations.configureEach {
+    resolutionStrategy.force("org.robolectric:nativeruntime-dist-compat:1.0.17")
 }

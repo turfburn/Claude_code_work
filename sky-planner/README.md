@@ -22,8 +22,10 @@ in which direction. Built for a 150 mm f/5 Newtonian, visual or EAA.
   - Sorts: best tonight, sets first (work west → east), peak time, catalog number.
   - Tap to expand: altitude curve against your horizon profile.
   - Checkbox logs an object as observed (with date); progress shown as Messier n/110, Caldwell n/109.
-- **Setup**: Bortle class, horizon profile (minimum altitude N, NE … NW), aperture/focal length,
-  camera sensor size. **Visual vs EAA** mode changes difficulty ranking and adds frame fit.
+- **Setup**: Bortle class via quick-pick (Dark sky 2 · Rural 3 · Rural edge 4 · Suburban 5 ·
+  Bright suburb 6 · City 8) or slider; horizon presets (Open field 15° / Backyard 25° / Enclosed 35°,
+  plus "blocked" toggles for N/E/S/W that raise that side to 40°) with a polar diagram, and
+  per-direction sliders for fine-tuning; aperture/focal length, camera sensor size. **Visual vs EAA** mode changes difficulty ranking and adds frame fit.
 - **Red mode** (manual, or automatic between astronomical dusk and dawn). °F/mph or °C/km/h.
 - **Offline**: forecast cached on disk; "Download all previews" saves every thumbnail (~2–3 MB).
 
@@ -58,8 +60,13 @@ in which direction. Built for a 150 mm f/5 Newtonian, visual or EAA.
 Requires JDK 17+ and Android SDK platform 37.1.
 ```
 ./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest      # astro accuracy, forecast parsers, planner, cross-check
+./gradlew testDebugUnitTest      # astro accuracy, forecast parsers, planner, cross-check,
+                                 # + Robolectric screenshots in app/build/screens/
 ```
+Screenshot tests pin `org.robolectric:nativeruntime-dist-compat:1.0.17` (1.0.18–1.0.20 were returning
+HTTP 429 from Maven Central when this was built). The Setup dialog isn't screenshotted: an
+OutlinedTextField inside an AlertDialog never reports idle under Robolectric; the horizon diagram is
+rendered on its own instead.
 Install: copy the APK to the phone and open it (allow "install unknown apps" for your file manager),
 or `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 

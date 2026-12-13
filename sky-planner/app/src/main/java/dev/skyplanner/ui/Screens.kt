@@ -6,8 +6,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import dev.skyplanner.data.Agreement
+import dev.skyplanner.data.Bortle
+import dev.skyplanner.data.HorizonPresets
 import dev.skyplanner.data.DewLevel
 import dev.skyplanner.data.Forecasts
 import dev.skyplanner.data.NightSummary
@@ -101,10 +105,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
-internal val normalScheme = darkColorScheme(
-    primary = Color(0xFF8AB4F8), secondary = Color(0xFF80CBC4), background = Color.Black, surface = Color(0xFF101418),
-    onBackground = Color(0xFFE6E6E6), onSurface = Color(0xFFE6E6E6), surfaceVariant = Color(0xFF1C2228),
-)
+internal val normalScheme = luxScheme
 /** Night-vision mode: everything in dim reds. */
 internal val redScheme = darkColorScheme(
     primary = Color(0xFFB71C1C), secondary = Color(0xFF8E0000), background = Color.Black, surface = Color(0xFF120000),
@@ -117,12 +118,19 @@ private var redModeGlobal = false
 
 /** Score colour: green good -> red poor (or brightness ramp in red mode). */
 private fun scoreColor(score: Int?): Color {
-    if (score == null) return Color(0xFF333333)
+    if (score == null) return Lux.slate
     if (redModeGlobal) return Color(0.08f + 0.55f * score.coerceIn(0, 100) / 100f, 0f, 0f)
     return when {
-        score >= 70 -> Color(0xFF2E7D32); score >= 50 -> Color(0xFF7CB342); score >= 30 -> Color(0xFFF9A825)
-        score >= 10 -> Color(0xFFE65100); else -> Color(0xFF424242)
+        score >= 70 -> Lux.sage; score >= 50 -> Lux.moss; score >= 30 -> Lux.amber
+        score >= 10 -> Lux.clay; else -> Lux.slate
     }
+}
+
+/** Text colour that reads on a [scoreColor] fill. */
+private fun scoreText(score: Int?): Color = when {
+    redModeGlobal -> Color(0xFFB00000)
+    score != null && score >= 30 -> Lux.ink
+    else -> Lux.ivory
 }
 
 private fun cloudColor(pct: Int?): Color {
@@ -142,7 +150,7 @@ fun App(vm: MainViewModel, locationPermissions: Array<String>) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
-    MaterialTheme(colorScheme = if (red) redScheme else normalScheme) {
+    MaterialTheme(colorScheme = if (red) redScheme else normalScheme, typography = luxTypography) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.safeDrawingPadding()) {
                 Header(s, onSettings = { showSettings = true }, onRefresh = vm::refresh, onRed = { vm.setRedMode(!(s.settings?.redMode ?: false)) }, red = red)
@@ -152,9 +160,12 @@ fun App(vm: MainViewModel, locationPermissions: Array<String>) {
                     FirstRun(onGps = { permLauncher.launch(locationPermissions) }, onManual = { lat, lon, l -> vm.setManualLocation(lat, lon, l) })
                     return@Column
                 }
-                PrimaryTabRow(selectedTabIndex = tab) {
+                PrimaryTabRow(selectedTabIndex = tab, containerColor = Color.Transparent,
+                    divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outline) }) {
                     listOf("Tonight", "Forecast", "Targets").forEachIndexed { i, t ->
-                        Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
+                        Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, letterSpacing = 0.5.sp) },
+                            selectedContentColor = MaterialTheme.colorScheme.primary,
+                            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 when (tab) {
@@ -177,14 +188,11 @@ fun App(vm: MainViewModel, locationPermissions: Array<String>) {
 @Composable
 private fun Header(s: UiState, onSettings: () -> Unit, onRefresh: () -> Unit, onRed: () -> Unit, red: Boolean) {
     val loc = s.settings?.location
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(if (red) androidx.compose.ui.graphics.SolidColor(Color.Black) else headerBrush)
+        .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Sky Planner", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            if (loc != null) Text(
-                loc.label + (s.forecast?.fetchedAt?.let { " · updated ${ago(it)}" } ?: ""),
-                fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-            )
+            if (loc != null) Eyebrow(loc.label + (s.forecast?.fetchedAt?.let { " · ${ago(it)}" } ?: ""), red = red)
+            Text("Sky Planner", style = SerifTitle, fontSize = 24.sp, maxLines = 1)
         }
         val pad = PaddingValues(horizontal = 8.dp)
         TextButton(onClick = onRed, contentPadding = pad) { Text(if (red) "Normal" else "Red", fontSize = 14.sp) }
@@ -224,7 +232,7 @@ private fun CoordFields(lat: String, lon: String, onLat: (String) -> Unit, onLon
 private fun verdictColor(v: Verdict): Color = if (redModeGlobal) when (v) {
     Verdict.GO -> Color(0xFF7F0000); Verdict.MAYBE -> Color(0xFF4A0000); else -> Color(0xFF200000)
 } else when (v) {
-    Verdict.GO -> Color(0xFF2E7D32); Verdict.MAYBE -> Color(0xFFF9A825); Verdict.POOR -> Color(0xFF616161); Verdict.NO_DATA -> Color(0xFF424242)
+    Verdict.GO -> Lux.sage; Verdict.MAYBE -> Lux.amber; Verdict.POOR -> Lux.slate; Verdict.NO_DATA -> Lux.slate
 }
 
 @Composable
@@ -255,18 +263,20 @@ internal fun TonightTab(s: UiState) {
 @Composable
 private fun NightCard(title: String, n: NightEvents, sum: NightSummary, zone: ZoneId) {
     val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-        Column(Modifier.padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    LuxCard(Modifier.fillMaxWidth(), red = redModeGlobal, accent = sum.verdict == Verdict.GO) {
+        Column(Modifier.padding(16.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                Box(Modifier.background(verdictColor(sum.verdict)).padding(horizontal = 10.dp, vertical = 3.dp)) {
-                    Text(sum.verdict.label.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                        color = if (redModeGlobal) Color(0xFFB00000) else Color.White)
+                Eyebrow(title, Modifier.weight(1f), red = redModeGlobal)
+                Box(Modifier.clip(RoundedCornerShape(50)).background(verdictColor(sum.verdict)).padding(horizontal = 12.dp, vertical = 3.dp)) {
+                    Text(sum.verdict.label.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp,
+                        color = if (redModeGlobal) Color(0xFFB00000) else if (sum.verdict == Verdict.POOR || sum.verdict == Verdict.NO_DATA) Lux.ivory else Lux.ink)
                 }
             }
-            Text(sum.headline, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            sum.lines.forEach { Text("• $it", fontSize = 13.sp) }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            Text(sum.headline, style = SerifTitle, fontSize = 20.sp, lineHeight = 26.sp)
+            sum.lines.forEach { line ->
+                Row { Text("·  ", fontSize = 14.sp, color = MaterialTheme.colorScheme.primary); Text(line, fontSize = 14.sp, lineHeight = 20.sp) }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outline)
             Text("Dark (${n.darkness}) ${t(n.darkStart, zone)}–${t(n.darkEnd, zone)}  ·  sunset ${t(n.sunset, zone)}, sunrise ${t(n.sunrise, zone)}",
                 fontSize = 12.sp, color = dim)
             Text("Moon ${(n.moonIllumination * 100).roundToInt()}% ${if (n.moonWaxing) "waxing" else "waning"}  ·  rises ${t(n.moonrise, zone)}, sets ${t(n.moonset, zone)}",
@@ -290,9 +300,9 @@ private fun ScoreStrip(hours: List<HourForecast>, zone: ZoneId) {
 // ---------------- Forecast ----------------
 
 private fun wordColor(word: String): Color = when (word) {
-    "Excellent", "Good" -> if (redModeGlobal) Color(0xFFB00000) else Color(0xFF81C784)
-    "OK" -> if (redModeGlobal) Color(0xFF800000) else Color(0xFFFFD54F)
-    "Poor" -> if (redModeGlobal) Color(0xFF500000) else Color(0xFFFF8A65)
+    "Excellent", "Good" -> if (redModeGlobal) Color(0xFFB00000) else Lux.sage
+    "OK" -> if (redModeGlobal) Color(0xFF800000) else Lux.amber
+    "Poor" -> if (redModeGlobal) Color(0xFF500000) else Lux.clay
     else -> Color.Gray
 }
 
@@ -337,7 +347,7 @@ internal fun ForecastTab(s: UiState) {
             if (z.toLocalDate() != lastDay) {
                 lastDay = z.toLocalDate()
                 item(key = "d" + lastDay) {
-                    Text(dayFmt.format(z), Modifier.padding(start = 8.dp, top = 10.dp, bottom = 2.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    Text(dayFmt.format(z), Modifier.padding(start = 8.dp, top = 14.dp, bottom = 4.dp), style = SerifTitle, fontSize = 16.sp,
                         color = MaterialTheme.colorScheme.primary)
                 }
             }
@@ -362,15 +372,15 @@ private fun HourRow(h: HourForecast, zone: ZoneId, imp: Boolean, expanded: Boole
         .padding(horizontal = 8.dp, vertical = 3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(DateTimeFormatter.ofPattern("h a", Locale.US).format(z).lowercase(), Modifier.weight(COLS[0].second), fontSize = 12.sp, maxLines = 1)
-            Box(Modifier.weight(COLS[1].second).padding(end = 6.dp).background(scoreColor(h.score)), contentAlignment = Alignment.Center) {
-                Text("${h.score}", fontSize = 12.sp, color = fg)
+            Box(Modifier.weight(COLS[1].second).padding(end = 6.dp).clip(RoundedCornerShape(6.dp)).background(scoreColor(h.score)), contentAlignment = Alignment.Center) {
+                Text("${h.score}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = scoreText(h.score))
             }
             Row(Modifier.weight(COLS[2].second), verticalAlignment = Alignment.CenterVertically) {
                 CloudBar(h.cloud, Modifier.weight(1f).height(12.dp))
                 Text(" ${h.cloud ?: "–"}%", fontSize = 11.sp, modifier = Modifier.width(36.dp), maxLines = 1)
                 val (sym, col) = when (h.agreement) {
-                    Agreement.AGREE -> "✓" to Color(0xFF81C784); Agreement.MIXED -> "≈" to Color(0xFFFFD54F)
-                    Agreement.DISAGREE -> "!" to Color(0xFFFF8A65); Agreement.UNKNOWN -> "" to Color.Gray
+                    Agreement.AGREE -> "✓" to Lux.sage; Agreement.MIXED -> "≈" to Lux.amber
+                    Agreement.DISAGREE -> "!" to Lux.clay; Agreement.UNKNOWN -> "" to Lux.mist
                 }
                 Text(sym, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (redModeGlobal) fg else col, modifier = Modifier.width(12.dp))
             }
@@ -409,9 +419,9 @@ private fun deg(c: Double, imp: Boolean) = if (imp) "${(c * 9 / 5 + 32).roundToI
 @Composable
 private fun CloudBar(pctVal: Int?, modifier: Modifier) {
     val track = MaterialTheme.colorScheme.surfaceVariant
-    Canvas(modifier.background(if (redModeGlobal) Color(0xFF100000) else Color(0xFF0D1B3A))) {
+    Canvas(modifier.clip(RoundedCornerShape(6.dp)).background(if (redModeGlobal) Color(0xFF100000) else Lux.skyTrack)) {
         val f = ((pctVal ?: 0) / 100f).coerceIn(0f, 1f)
-        drawRect(if (redModeGlobal) Color(0xFF600000) else Color(0xFFB0B8C8), size = size.copy(width = size.width * f))
+        drawRect(if (redModeGlobal) Color(0xFF600000) else Lux.cloud, size = size.copy(width = size.width * f))
         if (pctVal == null) drawRect(track)
     }
 }
@@ -465,9 +475,9 @@ internal fun TargetsTab(s: UiState, vm: MainViewModel) {
 @Composable
 private fun FilterPanel(f: TargetFilters, vm: MainViewModel, onReset: () -> Unit) {
     @Composable
-    fun Label(t: String) = Text(t, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-    Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-        Column(Modifier.padding(8.dp)) {
+    fun Label(t: String) = Eyebrow(t, Modifier.padding(top = 10.dp, bottom = 2.dp), red = redModeGlobal)
+    LuxCard(Modifier.fillMaxWidth().padding(vertical = 4.dp), red = redModeGlobal) {
+        Column(Modifier.padding(12.dp)) {
             Label("Sort")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SortBy.entries.forEach { o -> FilterChip(f.sort == o, { vm.setFilters(f.copy(sort = o)) }, { Text(o.label, fontSize = 12.sp) }) }
@@ -520,18 +530,17 @@ private fun TargetRow(
     LaunchedEffect(p.target.id) { onShow() }
     val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
     val ni = nowIndex(p, now)
-    Card(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-        Column(Modifier.padding(8.dp)) {
+    LuxCard(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clickable(onClick = onClick), red = redModeGlobal) {
+        Column(Modifier.padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(64.dp).background(Color.Black), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
                     if (thumb != null) Image(thumb, p.target.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
                         colorFilter = if (redModeGlobal) ColorFilter.tint(Color(0xFF900000), BlendMode.Modulate) else null)
                     else Text(if (p.target.group == "P") "●" else "…", color = dim)
                 }
                 Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(p.target.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                    Text(p.target.title, style = SerifTitle, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(p.target.subtitle, fontSize = 11.sp, color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(buildString {
                         append(p.difficulty.label)
@@ -540,8 +549,8 @@ private fun TargetRow(
                         if (plan.mode == Mode.EAA && p.framing != Framing.NA) append(" · ${p.framing.label}")
                     }, fontSize = 11.sp, color = when (p.difficulty) { Difficulty.HARD, Difficulty.VERY_HARD -> MaterialTheme.colorScheme.secondary; else -> dim })
                 }
-                Box(Modifier.size(34.dp).background(scoreColor(p.bestHourScore)), contentAlignment = Alignment.Center) {
-                    Text(p.bestHourScore?.toString() ?: "–", fontSize = 12.sp, color = if (redModeGlobal) Color(0xFFB00000) else Color.White)
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(scoreColor(p.bestHourScore)), contentAlignment = Alignment.Center) {
+                    Text(p.bestHourScore?.toString() ?: "–", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = scoreText(p.bestHourScore))
                 }
                 Checkbox(logged, { onLog() })
             }
@@ -626,7 +635,7 @@ private fun AltitudeCurve(p: TargetPlan, plan: PlanSettings, nowIdx: Int?, modif
 // ---------------- Settings ----------------
 
 @Composable
-private fun SettingsDialog(s: UiState, vm: MainViewModel, onDismiss: () -> Unit, onSave: (PlanSettings, Double?, Double?, String) -> Unit, onGps: () -> Unit) {
+internal fun SettingsDialog(s: UiState, vm: MainViewModel, onDismiss: () -> Unit, onSave: (PlanSettings, Double?, Double?, String) -> Unit, onGps: () -> Unit) {
     val cur = s.settings!!.plan
     val loc = s.settings.location
     var lat by remember { mutableStateOf(loc?.lat?.toString() ?: "") }
@@ -654,28 +663,65 @@ private fun SettingsDialog(s: UiState, vm: MainViewModel, onDismiss: () -> Unit,
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        title = { Text("Setup") },
+        title = { Text("Your setup", style = SerifTitle, fontSize = 24.sp) },
+        containerColor = if (redModeGlobal) Color(0xFF0C0000) else Lux.night,
+        shape = RoundedCornerShape(24.dp),
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Location", fontWeight = FontWeight.Bold)
+                Eyebrow("Location", red = redModeGlobal)
                 CoordFields(lat, lon, { lat = it }, { lon = it })
                 OutlinedTextField(label, { label = it }, label = { Text("Site name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = onGps, modifier = Modifier.fillMaxWidth()) { Text("Use GPS") }
                 HorizontalDivider()
-                Text("Sky: Bortle ${bortle.roundToInt()}", fontWeight = FontWeight.Bold)
+                Eyebrow("Sky darkness", red = redModeGlobal)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Bortle.quick.forEach { (name, cls) ->
+                        FilterChip(bortle.roundToInt() == cls, { bortle = cls.toFloat() }, { Text(name, fontSize = 12.sp) })
+                    }
+                }
+                Text(Bortle.describe(bortle.roundToInt()), fontSize = 13.sp)
                 Slider(bortle, { bortle = it }, valueRange = 1f..9f, steps = 7)
-                Text("Look up your site's Bortle class on a light-pollution map (e.g. lightpollutionmap.info).", fontSize = 11.sp)
-                HorizontalDivider()
-                Text("Horizon: minimum altitude by direction", fontWeight = FontWeight.Bold)
-                OCTANTS.forEachIndexed { i, o ->
+                Text("Fine-tune with the slider. Exact class for your site: a light-pollution map such as lightpollutionmap.info.",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                Eyebrow("Horizon", red = redModeGlobal)
+                val detected = HorizonPresets.detect(horizon)
+                Text("What can you see down to?", fontSize = 13.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HorizonPresets.bases.forEach { (name, alt) ->
+                        FilterChip(detected?.first == alt, {
+                            horizon = HorizonPresets.build(alt, detected?.second ?: emptySet())
+                        }, { Text("$name ${alt.roundToInt()}°", fontSize = 12.sp) })
+                    }
+                }
+                Text("Trees or buildings (raises that side to ${HorizonPresets.BLOCKED_ALT.roundToInt()}°):", fontSize = 13.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HorizonPresets.quadrants.forEach { (q, _) ->
+                        val on = detected?.second?.contains(q) == true
+                        FilterChip(on, {
+                            val base = detected?.first ?: (horizon.minOrNull() ?: 25.0)
+                            val blocked = (detected?.second ?: emptySet()).let { if (on) it - q else it + q }
+                            horizon = HorizonPresets.build(base, blocked)
+                        }, { Text(when (q) { "N" -> "North"; "E" -> "East"; "S" -> "South"; else -> "West" }, fontSize = 12.sp) })
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    HorizonDiagram(horizon, Modifier.size(132.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(if (detected == null) "Custom profile" else "Shaded = sky hidden from you. Centre is straight up.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                var fine by remember { mutableStateOf(false) }
+                TextButton(onClick = { fine = !fine }) { Text(if (fine) "Hide fine-tuning ▲" else "Fine-tune each direction ▼", fontSize = 13.sp) }
+                if (fine) OCTANTS.forEachIndexed { i, o ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("$o ${horizon[i].roundToInt()}°", Modifier.width(64.dp), fontSize = 12.sp)
                         Slider(horizon[i].toFloat(), { v -> horizon = horizon.toMutableList().also { it[i] = v.roundToInt().toDouble() } },
                             valueRange = 0f..60f, modifier = Modifier.weight(1f))
                     }
                 }
-                HorizontalDivider()
-                Text("Scope / camera", fontWeight = FontWeight.Bold)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                Eyebrow("Scope / camera", red = redModeGlobal)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NumField("Aperture mm", aperture, Modifier.weight(1f)) { aperture = it }
                     NumField("Focal mm", focal, Modifier.weight(1f)) { focal = it }
@@ -685,22 +731,55 @@ private fun SettingsDialog(s: UiState, vm: MainViewModel, onDismiss: () -> Unit,
                     NumField("Sensor H mm", sh, Modifier.weight(1f)) { sh = it }
                 }
                 Text("Sensor size is used in EAA mode to say whether a target fits the frame.", fontSize = 11.sp)
-                HorizontalDivider()
-                Text("Display", fontWeight = FontWeight.Bold)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                Eyebrow("Display", red = redModeGlobal)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("°F · mph", Modifier.weight(1f)); Switch(s.settings.imperial, { vm.setImperial(it) })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Auto red mode (astronomical dark)", Modifier.weight(1f)); Switch(s.settings.autoRed, { vm.setAutoRed(it) })
                 }
-                HorizontalDivider()
-                Text("Offline previews", fontWeight = FontWeight.Bold)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                Eyebrow("Offline previews", red = redModeGlobal)
                 OutlinedButton(onClick = { vm.prefetchThumbs() }, modifier = Modifier.fillMaxWidth()) { Text("Download all previews (~2–3 MB)") }
                 s.prefetch?.let { Text(it, fontSize = 11.sp) }
                 Text(Thumbs.ATTRIBUTION, fontSize = 11.sp)
             }
         },
     )
+}
+
+/**
+ * Polar view of the horizon profile: rim = horizon, centre = zenith, north up, east right
+ * (as on a map). The shaded band in each 45° sector is sky below that direction's minimum altitude.
+ */
+@Composable
+internal fun HorizonDiagram(profile: List<Double>, modifier: Modifier) {
+    val blocked = if (redModeGlobal) Color(0xFF300000) else Lux.slate
+    val sky = if (redModeGlobal) Color(0xFF0C0000) else Lux.skyTrack
+    val ring = if (redModeGlobal) Color(0xFF600000) else Lux.goldDim
+    val label = if (redModeGlobal) Color(0xFFB00000) else Lux.gold
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize().padding(14.dp)) {
+            val r = size.minDimension / 2
+            val c = Offset(size.width / 2, size.height / 2)
+            drawCircle(blocked, r, c)
+            val path = Path()
+            for (i in 0 until 8) {
+                val rr = r * (1f - (profile[i] / 90.0).toFloat().coerceIn(0f, 1f))
+                val start = i * 45f - 22.5f - 90f
+                path.arcTo(androidx.compose.ui.geometry.Rect(c, rr), start, 45f, forceMoveTo = i == 0)
+            }
+            path.close()
+            drawPath(path, sky)
+            listOf(30.0, 60.0).forEach { alt -> drawCircle(ring.copy(alpha = 0.35f), r * (1f - (alt / 90.0).toFloat()), c, style = Stroke(1f)) }
+            drawCircle(ring, r, c, style = Stroke(1.5f))
+        }
+        Text("N", Modifier.align(Alignment.TopCenter), fontSize = 10.sp, color = label)
+        Text("S", Modifier.align(Alignment.BottomCenter), fontSize = 10.sp, color = label)
+        Text("E", Modifier.align(Alignment.CenterEnd), fontSize = 10.sp, color = label)
+        Text("W", Modifier.align(Alignment.CenterStart), fontSize = 10.sp, color = label)
+    }
 }
 
 @Composable
@@ -710,8 +789,9 @@ private fun NumField(label: String, v: String, modifier: Modifier, onChange: (St
 
 // ---------------- helpers ----------------
 
-private val HM = DateTimeFormatter.ofPattern("HH:mm")
-private fun t(i: Instant?, zone: ZoneId): String = i?.atZone(zone)?.format(HM) ?: "—"
+private val HM = DateTimeFormatter.ofPattern("h:mma", Locale.US)
+/** Compact 12-hour time, e.g. "6:12pm", matching the summary text. */
+private fun t(i: Instant?, zone: ZoneId): String = i?.atZone(zone)?.format(HM)?.lowercase() ?: "—"
 private fun pct(v: Int?) = v?.toString() ?: "–"
 /** Arcminutes, keeping a decimal (or arcseconds) for small objects so 0.3′ doesn't print as 0′. */
 internal fun sizeText(arcmin: Double): String = when {
