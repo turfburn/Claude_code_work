@@ -5,6 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
@@ -59,12 +64,14 @@ class ScreenshotTest {
 
     private fun res(n: String) = javaClass.getResource("/$n")!!.readText()
 
-    private fun shot(name: String, content: @androidx.compose.runtime.Composable () -> Unit) {
+    private fun shot(name: String, h: Int = 1400, before: () -> Unit = {}, content: @androidx.compose.runtime.Composable () -> Unit) {
         rule.setContent {
             MaterialTheme(colorScheme = normalScheme, typography = dev.skyplanner.ui.luxTypography) {
-                Surface(Modifier.width(411.dp).height(1400.dp), color = MaterialTheme.colorScheme.background) { Column { content() } }
+                Surface(Modifier.width(411.dp).height(h.dp), color = MaterialTheme.colorScheme.background) { Column { content() } }
             }
         }
+        before()
+        rule.waitForIdle()
         val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
         val out = File("build/screens/$name.png").apply { parentFile!!.mkdirs() }
         out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -76,6 +83,32 @@ class ScreenshotTest {
             androidx.compose.foundation.layout.Row {
                 dev.skyplanner.ui.HorizonDiagram(dev.skyplanner.data.HorizonPresets.build(25.0, setOf("S")), Modifier.size(160.dp))
                 dev.skyplanner.ui.HorizonDiagram(dev.skyplanner.data.HorizonPresets.build(15.0, setOf("N", "E")), Modifier.size(160.dp))
+            }
+        }
+    }
+
+    /** Forecast scrolled down: column headers and the day header must stay pinned. */
+    @Test fun forecastScrolled() {
+        val s = state()
+        shot("forecast_scrolled", h = 600, before = {
+            rule.onNode(androidx.compose.ui.test.hasScrollAction()).performScrollToIndex(20)
+        }) { ForecastTab(s) }
+    }
+
+    @Test fun icon() {
+        shot("icon", h = 220) {
+            androidx.compose.foundation.layout.Row {
+                listOf(androidx.compose.foundation.shape.CircleShape,
+                    androidx.compose.foundation.shape.RoundedCornerShape(28)).forEach { shape ->
+                    androidx.compose.foundation.layout.Box(Modifier.padding(8.dp).size(192.dp)
+                        .clip(shape)) {
+                        // adaptive icon: 108dp canvas, outer 18dp on each side is masked off
+                        androidx.compose.foundation.layout.Box(Modifier.requiredSize(288.dp).align(androidx.compose.ui.Alignment.Center)) {
+                            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_background), null, Modifier.fillMaxSize())
+                            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize())
+                        }
+                    }
+                }
             }
         }
     }

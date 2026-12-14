@@ -317,14 +317,21 @@ internal fun ForecastTab(s: UiState) {
     var open by remember { mutableStateOf<Instant?>(null) }
     var help by rememberSaveable { mutableStateOf(false) }
     val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            Row(Modifier.fillMaxWidth().clickable { help = !help }.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                Text(if (help) "Hide guide ▲" else "How to read this ▼", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.weight(1f))
-                Text("Tap an hour for details", fontSize = 11.sp, color = dim)
-            }
-            if (help) Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    val bg = MaterialTheme.colorScheme.background
+    Column(Modifier.fillMaxSize()) {
+    // Fixed: guide toggle + column headers stay put while the hours scroll underneath.
+    Row(Modifier.fillMaxWidth().clickable { help = !help }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Text(if (help) "Hide guide ▲" else "How to read this ▼", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.weight(1f))
+        Text("Tap an hour for details", fontSize = 11.sp, color = dim)
+    }
+    Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+        COLS.forEach { (l, w) -> Text(l, Modifier.weight(w), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+    }
+    HorizontalDivider()
+    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        if (help) item {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 listOf(
                     "Score: 0–100, how worthwhile the hour is. Mostly cloud, then darkness and Moon, then seeing, air and wind. Twilight/daylight hours are near 0 (shaded rows).",
                     "Clouds: average of 4 weather models. ✓ models agree · ≈ differ · ! disagree (treat as uncertain). Tap for each model and low/mid/high layers. High cloud alone is thin cirrus: OK for bright targets, bad for galaxies.",
@@ -334,10 +341,6 @@ internal fun ForecastTab(s: UiState) {
                     "Dew: chance of dew on your optics (air temperature close to dew point).",
                     "Wind: sustained, ${if (imp) "mph" else "km/h"}.",
                 ).forEach { Text(it, fontSize = 12.sp) }
-                Spacer(Modifier.height(6.dp))
-            }
-            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                COLS.forEach { (l, w) -> Text(l, Modifier.weight(w), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
             }
             HorizontalDivider()
         }
@@ -346,8 +349,8 @@ internal fun ForecastTab(s: UiState) {
             val z = h.time.atZone(s.zone)
             if (z.toLocalDate() != lastDay) {
                 lastDay = z.toLocalDate()
-                item(key = "d" + lastDay) {
-                    Text(dayFmt.format(z), Modifier.padding(start = 8.dp, top = 14.dp, bottom = 4.dp), style = SerifTitle, fontSize = 16.sp,
+                stickyHeader(key = "d" + lastDay) {
+                    Text(dayFmt.format(z), Modifier.fillMaxWidth().background(bg).padding(start = 8.dp, top = 10.dp, bottom = 4.dp), style = SerifTitle, fontSize = 16.sp,
                         color = MaterialTheme.colorScheme.primary)
                 }
             }
@@ -359,6 +362,7 @@ internal fun ForecastTab(s: UiState) {
             Text("Clouds: Open-Meteo (GFS, ECMWF, ICON, GEM). Seeing/air: 7Timer ASTRO, 3-hourly.",
                 Modifier.padding(8.dp), fontSize = 11.sp, color = dim)
         }
+    }
     }
 }
 
