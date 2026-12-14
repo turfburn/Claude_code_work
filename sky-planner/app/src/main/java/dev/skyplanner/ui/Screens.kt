@@ -28,6 +28,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import dev.skyplanner.data.Kind
 import dev.skyplanner.data.Thumbs
+import dev.skyplanner.data.Wiki
+import dev.skyplanner.data.Target
+import androidx.compose.ui.platform.LocalUriHandler
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -56,6 +59,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -467,7 +471,8 @@ internal fun TargetsTab(s: UiState, vm: MainViewModel) {
         LazyColumn(Modifier.fillMaxSize()) {
             items(list, key = { it.target.id }) { p ->
                 TargetRow(p, p.target.id in observed, expanded == p.target.id, s.zone, plan, s.now,
-                    s.thumbs[p.target.id]?.asImageBitmap(), onShow = { vm.loadThumb(p.target) },
+                    s.thumbs[p.target.id]?.asImageBitmap(), s.wiki[p.target.id], onAbout = { vm.loadWiki(p.target.id) },
+                    onShow = { vm.loadThumb(p.target) },
                     onClick = { expanded = if (expanded == p.target.id) null else p.target.id },
                     onLog = { vm.toggleObserved(p.target.id) })
             }
@@ -529,7 +534,8 @@ private fun nowIndex(p: TargetPlan, now: Instant): Pair<Int, String>? {
 @Composable
 private fun TargetRow(
     p: TargetPlan, logged: Boolean, expanded: Boolean, zone: ZoneId, plan: PlanSettings, now: Instant,
-    thumb: ImageBitmap?, onShow: () -> Unit, onClick: () -> Unit, onLog: () -> Unit,
+    thumb: ImageBitmap?, about: Result<Wiki.Article>?, onAbout: () -> Unit,
+    onShow: () -> Unit, onClick: () -> Unit, onLog: () -> Unit,
 ) {
     LaunchedEffect(p.target.id) { onShow() }
     val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
@@ -590,7 +596,83 @@ private fun TargetRow(
                     }
                     if (thumb != null) append(Thumbs.ATTRIBUTION + ".")
                 }, fontSize = 11.sp, color = dim)
+                AboutFold(p.target, about, onAbout)
             }
+        }
+    }
+}
+
+/**
+ * Second fold inside an expanded target: background, history and story from the object's
+ * Wikipedia article. Each section shows its first paragraph; tap to read the rest.
+ */
+@Composable
+private fun AboutFold(target: Target, about: Result<Wiki.Article>?, onLoad: () -> Unit) {
+    var open by rememberSaveable(target.id) { mutableStateOf(false) }
+    val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+    val accent = MaterialTheme.colorScheme.primary
+    LaunchedEffect(open) { if (open) onLoad() }
+    Spacer(Modifier.height(6.dp))
+    HorizontalDivider(color = accent.copy(alpha = 0.25f))
+    Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("History & story", style = SerifTitle, fontSize = 15.sp, color = accent)
+        Spacer(Modifier.weight(1f))
+        Text(if (open) "▲" else "▼", fontSize = 12.sp, color = accent)
+    }
+    if (!open) return
+    when {
+        about == null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+            Text("  Loading from Wikipedia…", fontSize = 12.sp, color = dim)
+        }
+        about.isFailure -> Column {
+            Text("Couldn't load: ${about.exceptionOrNull()?.message ?: "network error"}", fontSize = 12.sp, color = dim)
+            TextButton(onClick = onLoad) { Text("Try again") }
+        }
+        else -> ArticleBody(about.getOrThrow())
+    }
+}
+
+@Composable
+internal fun ArticleBody(a: Wiki.Article) {
+    val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+    val body = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
+    var leadAll by remember(a.title) { mutableStateOf(false) }
+    val uri = LocalUriHandler.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val lead = if (leadAll) a.lead else a.lead.take(2)
+        lead.forEach { Text(it, fontSize = 13.sp, lineHeight = 19.sp, color = body) }
+        if (a.lead.size > 2) Text(if (leadAll) "Less" else "More…", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clickable { leadAll = !leadAll }.padding(vertical = 2.dp))
+        Wiki.Group.entries.forEach { g ->
+            val secs = a.group(g)
+            if (secs.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Eyebrow(g.label)
+                secs.forEach { sec -> ArticleSection(sec, body, dim) }
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text("From Wikipedia, “${a.title}” (${Wiki.LICENSE}) · Open full article ↗", fontSize = 11.sp, color = dim,
+            modifier = Modifier.clickable { runCatching { uri.openUri(a.url) } }.padding(vertical = 4.dp))
+    }
+}
+
+@Composable
+private fun ArticleSection(sec: Wiki.Section, body: Color, dim: Color) {
+    var all by remember(sec.title) { mutableStateOf(false) }
+    val first = sec.paras.indexOfFirst { !it.subheading }
+    val shown = if (all) sec.paras else listOf(sec.paras[first])
+    val more = sec.paras.size > first + 1 || sec.paras[first].text.length > 220
+    Column(Modifier.fillMaxWidth().then(if (more) Modifier.clickable { all = !all } else Modifier)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(sec.title, style = SerifTitle, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            if (more) Text(if (all) "▲" else "▼", fontSize = 11.sp, color = dim)
+        }
+        shown.forEach { p ->
+            if (p.subheading) Text(p.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = dim, modifier = Modifier.padding(top = 4.dp))
+            else Text(p.text, fontSize = 13.sp, lineHeight = 19.sp, color = body, modifier = Modifier.padding(top = 2.dp),
+                maxLines = if (all) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -745,7 +827,7 @@ internal fun SettingsDialog(s: UiState, vm: MainViewModel, onDismiss: () -> Unit
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 Eyebrow("Offline previews", red = redModeGlobal)
-                OutlinedButton(onClick = { vm.prefetchThumbs() }, modifier = Modifier.fillMaxWidth()) { Text("Download all previews (~2–3 MB)") }
+                OutlinedButton(onClick = { vm.prefetchThumbs() }, modifier = Modifier.fillMaxWidth()) { Text("Download previews + articles for offline") }
                 s.prefetch?.let { Text(it, fontSize = 11.sp) }
                 Text(Thumbs.ATTRIBUTION, fontSize = 11.sp)
             }

@@ -20,7 +20,10 @@ in which direction. Built for a 150 mm f/5 Newtonian, visual or EAA.
     against your horizon profile with a "now" marker, rise/peak/set times.
   - Filters: catalog, object type, hide logged, up now, peak direction (8 octants), peak altitude, search.
   - Sorts: best tonight, sets first (work west → east), peak time, catalog number.
-  - Tap to expand: altitude curve against your horizon profile.
+  - Tap to expand: altitude curve against your horizon profile. Inside that, **History & story**
+    folds out the object's Wikipedia article: overview, then sections grouped as History, Names &
+    story, Observing and The science (first paragraph each, tap for the rest), with a link to the
+    full article. Fetched on demand and cached; the offline download button also saves them.
   - Checkbox logs an object as observed (with date); progress shown as Messier n/110, Caldwell n/109.
 - **Setup**: Bortle class via quick-pick (Dark sky 2 · Rural 3 · Rural edge 4 · Suburban 5 ·
   Bright suburb 6 · City 8) or slider; horizon presets (Open field 15° / Backyard 25° / Enclosed 35°,
@@ -37,7 +40,12 @@ in which direction. Built for a 150 mm f/5 Newtonian, visual or EAA.
 | Seeing, transparency (3-hourly, 72 h) | [7Timer ASTRO](https://www.7timer.info) | Index scales per 7Timer docs: seeing 1 = <0.5″ … 8 = >2.5″; transparency 1 = <0.3 … 8 = >1 mag/airmass. Often slow/down; app tolerates failure |
 | Catalog positions, magnitudes, sizes, surface brightness | [OpenNGC](https://github.com/mattiaverga/OpenNGC) (via the `pyongc` 1.2.2 wheel), CC-BY-SA-4.0 | `tools/extract_catalog.py`. M102 = NGC 5866 by convention. C9, C41, C99 hand-entered (`src: manual`) |
 | Object previews | DSS2 colour cut-outs from [CDS hips2fits](https://alasky.cds.unistra.fr/hips-image-services/hips2fits) | Fetched on demand, cached on device |
+| History, story, background | [Wikipedia](https://en.wikipedia.org) API `prop=extracts` (plain text), CC BY-SA 4.0 | Fetched on demand, cached on device; attributed with a link in each card |
 | Sun, Moon, planets | Computed on device | Meeus (Sun ch.25, Moon ch.47 truncated, precession ch.21), JPL approximate Keplerian elements |
+
+Article titles per target are fixed in `assets/wiki.json`, built by `tools/wiki_titles.py`, which
+checks that every title resolves on en.wikipedia.org (all 227 do: 110 Messier, 109 Caldwell, 7 planets, Moon).
+Text is Wikipedia's (CC BY-SA 4.0), not written for this app.
 
 ## Accuracy (checked by unit tests)
 - vs Meeus worked examples: GMST, Sun, Moon, precession, Moon illumination.

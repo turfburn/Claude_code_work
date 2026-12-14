@@ -113,6 +113,12 @@ class ScreenshotTest {
         }
     }
 
+    @Test fun about() {
+        val (t, e) = dev.skyplanner.data.Wiki.extractFrom(res("wiki_pleiades.json"))!!
+        val a = dev.skyplanner.data.Wiki.parse(t, e)
+        shot("about") { Column(Modifier.padding(12.dp)) { dev.skyplanner.ui.ArticleBody(a) } }
+    }
+
     @Test fun tonight() { val s = state(); shot("tonight") { TonightTab(s) } }
     @Test fun forecast() { val s = state(); shot("forecast") { ForecastTab(s) } }
     @Test fun targets() {

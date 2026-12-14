@@ -12,8 +12,8 @@ android {
         applicationId = "dev.skyplanner"
         minSdk = 26
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.4.1"
+        versionCode = 6
+        versionName = "0.5.0"
     }
     // Shared debug key (standard Android debug credentials, not a secret) so every build,
     // from any container, installs over the previous one without uninstalling.

@@ -59,6 +59,8 @@ data class UiState(
     val now: Instant = Instant.now(),
     val thumbs: Map<String, android.graphics.Bitmap> = emptyMap(),
     val prefetch: String? = null,
+    /** Wikipedia background per target id: loaded article, or failure message. Absent = not requested. */
+    val wiki: Map<String, Result<dev.skyplanner.data.Wiki.Article>> = emptyMap(),
 ) {
     /** Manual red mode, or automatic between astronomical dusk and dawn. */
     val red: Boolean get() = settings?.redMode == true || (settings?.autoRed == true && nights.any {
@@ -188,6 +190,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val wikiJobs = mutableSetOf<String>()
+
+    /** Loads the target's Wikipedia background (disk cache, then network). Retries after a failure. */
+    fun loadWiki(id: String) {
+        val have = _state.value.wiki[id]
+        if (have?.isSuccess == true || !wikiJobs.add(id)) return
+        if (have != null) _state.update { it.copy(wiki = it.wiki - id) }
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { dev.skyplanner.data.Wiki.load(getApplication(), id) }
+            wikiJobs.remove(id)
+            _state.update { it.copy(wiki = it.wiki + (id to r)) }
+        }
+    }
+
     /** Downloads every preview (~2-3 MB total) so the list has images at a site with no signal. */
     fun prefetchThumbs() = viewModelScope.launch {
         val app = getApplication<Application>()
@@ -198,7 +214,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val eq = t.eqJ2000!!
             if (withContext(Dispatchers.IO) { dev.skyplanner.data.Thumbs.load(app, t.id, eq.raDeg, eq.decDeg, t.majArcmin) } != null) ok++
         }
-        _state.update { it.copy(prefetch = if (todo.isEmpty()) "All previews already saved" else "Saved $ok/${todo.size} previews") }
+        val wikiTodo = targets.map { it.id }.filter { !dev.skyplanner.data.Wiki.isCached(app, it) }
+        var wOk = 0
+        wikiTodo.forEachIndexed { i, id ->
+            _state.update { it.copy(prefetch = "Downloading articles ${i + 1}/${wikiTodo.size}") }
+            if (withContext(Dispatchers.IO) { dev.skyplanner.data.Wiki.load(app, id) }.isSuccess) wOk++
+            kotlinx.coroutines.delay(300) // stay well inside Wikipedia's rate limits
+        }
+        _state.update { it.copy(prefetch = buildString {
+            append(if (todo.isEmpty()) "All previews already saved" else "Saved $ok/${todo.size} previews")
+            append(if (wikiTodo.isEmpty()) " · all articles already saved" else " · $wOk/${wikiTodo.size} articles")
+        }) }
     }
     fun toggleObserved(id: String) = viewModelScope.launch {
         prefs.toggleObserved(id, LocalDate.now(_state.value.zone).toString())
